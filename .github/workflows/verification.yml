@@ -50,7 +50,11 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - working-directory: proofs
-        run: lean Cap.lean
+        run: |
+          lean Cap.lean
+          lean Executable.lean
+          lean --run Executable.lean > /tmp/lean-vectors.csv
+          test "$(wc -l < /tmp/lean-vectors.csv)" -eq 24
   runtime:
     needs: lock
     runs-on: ubuntu-latest
@@ -102,6 +106,13 @@ jobs:
           cargo build-sbf --tools-version v1.48 --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-repeat" -- --locked
           cmp sbf-output/first_prompt.so sbf-repeat/first_prompt.so
           sha256sum sbf-output/first_prompt.so
+      - run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - working-directory: proofs
+        run: lean --run Executable.lean > "$RUNNER_TEMP/lean-vectors.csv"
+      - run: |
+          FIRST_PROMPT_SBF=1 BPF_OUT_DIR="$PWD/sbf-output" FIRST_PROMPT_VECTORS="$RUNNER_TEMP/lean-vectors.csv" cargo test --locked --manifest-path protocol/Cargo.toml --test runtime -- --test-threads=1
       - uses: actions/upload-artifact@v6
         with:
           name: first-prompt-sbf
