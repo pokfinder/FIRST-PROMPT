@@ -1,7 +1,10 @@
 //! Experimental native Solana program. Not audited or deployed.
 use solana_account_info::{next_account_info, AccountInfo};
 use solana_program_entrypoint::{entrypoint, ProgramResult};
+#[cfg(target_os = "solana")]
 use solana_cpi::invoke_signed;
+#[cfg(not(target_os = "solana"))]
+use solana_program::program::invoke_signed;
 use solana_program_error::ProgramError;
 use solana_pubkey::Pubkey;
 use solana_clock::Clock;
@@ -36,7 +39,7 @@ pub fn process(id:&Pubkey, accounts:&[AccountInfo], data:&[u8])->ProgramResult {
  if n>=CAP {return Err(ProgramError::Custom(3))}
  let next=n+1;
  init_pda(id,payer,receipt,system,34,&[b"receipt",wallet.key.as_ref(),&[rb]])?;
- {let mut d=receipt.try_borrow_mut_data()?;d[..32].copy_from_slice(wallet.key.as_ref());d[32..34].copy_from_slice(&next.to_le_bytes());}
+ {let mut d=receipt.try_borrow_mut_data()?;if d.len()!=34 {return Err(ProgramError::InvalidAccountData)} d[..32].copy_from_slice(wallet.key.as_ref());d[32..34].copy_from_slice(&next.to_le_bytes());}
  state.try_borrow_mut_data()?.copy_from_slice(&next.to_le_bytes());
  Ok(())
  }, _=>Err(ProgramError::InvalidInstructionData)
