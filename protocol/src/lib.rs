@@ -1,5 +1,12 @@
 //! Experimental native Solana program. Not audited or deployed.
-use solana_program::{account_info::{next_account_info,AccountInfo},entrypoint,entrypoint::ProgramResult,program::invoke_signed,program_error::ProgramError,pubkey::Pubkey,sysvar::{clock::Clock,rent::Rent,Sysvar}};
+use solana_account_info::{next_account_info, AccountInfo};
+use solana_program_entrypoint::{entrypoint, ProgramResult};
+use solana_cpi::invoke_signed;
+use solana_program_error::ProgramError;
+use solana_pubkey::Pubkey;
+use solana_clock::Clock;
+use solana_rent::Rent;
+use solana_sysvar::Sysvar;
 use solana_system_interface::{instruction as system_instruction, program as system_program};
 entrypoint!(process);
 const CAP:u16=2027;
