@@ -1,0 +1,20 @@
+[package]
+name = "first-prompt-verification"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+solana-program-test = { version = "=4.5.2", features = ["agave-unstable-api"] }
+solana-account = "5.1.1"
+solana-clock = { version = "4.0.0", features = ["wincode"] }
+solana-instruction = "4.0.0"
+solana-instruction-error = "3.1.0"
+solana-pubkey = { version = "4.4.0", features = ["curve25519", "rand"] }
+solana-keypair = "4.0.0"
+solana-signer = "4.0.0"
+solana-transaction = "6.0.0"
+solana-transaction-error = "4.1.0"
+solana-sdk-ids = "3.1.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+

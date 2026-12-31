@@ -1,0 +1,70 @@
+{
+  "date": "2026-12-31",
+  "scope": "local engineering evidence; not a release approval",
+  "source_commit": "378f76059e7b7c4ffdac25bb72707d3579fdcb1d",
+  "source_run": 53026114603,
+  "sbf_artifact": 18353909412,
+  "sbf_sha256": "c44ed2ff83b25f064ffdca0ef5e61bcfcfe8a151b0f48801ff187081bb3b516b",
+  "lean_version": "4.19.0",
+  "lean_vectors": 24,
+  "lean_vectors_sha256": "f44e293aecd8c114d5c792edb2488735c96fd61b343825a446ff13c687a21a6f",
+  "rust_version": "1.101.0",
+  "runtime_passed": 10,
+  "runtime_failed": 0,
+  "clippy_exit": 0,
+  "audit_version": "0.23.0",
+  "advisory_db_commit": "2c08579b19db877c22036ec4984dbabc8351daa2",
+  "advisories_loaded": 1720,
+  "production": {
+    "lock_sha256": "e5b358daa2d622bb40205125da13368e93501fc4783724f1cbaeff4c657b27e3",
+    "entries": 7,
+    "vulnerabilities": 0,
+    "warnings": 0,
+    "strict_exit": 0
+  },
+  "runtime": {
+    "lock_sha256": "c97a70a272e5b420af9f8787ec02525117d066a0b4f4dd96622d500d767db95b",
+    "entries": 708,
+    "vulnerabilities": 0,
+    "warnings": [
+      [
+        "RUSTSEC-2025-0141",
+        "bincode",
+        "1.3.3",
+        "unmaintained"
+      ],
+      [
+        "RUSTSEC-2026-0543",
+        "chrono",
+        "0.4.46",
+        "unmaintained"
+      ],
+      [
+        "RUSTSEC-2026-0542",
+        "humantime",
+        "2.4.0",
+        "unmaintained"
+      ],
+      [
+        "RUSTSEC-2025-0161",
+        "libsecp256k1",
+        "0.7.2",
+        "unmaintained"
+      ],
+      [
+        "RUSTSEC-2024-0436",
+        "paste",
+        "1.0.15",
+        "unmaintained"
+      ],
+      [
+        "RUSTSEC-2026-0186",
+        "memmap2",
+        "0.5.10",
+        "unsound"
+      ]
+    ],
+    "strict_exit": 1
+  },
+  "release_approved": false
+}

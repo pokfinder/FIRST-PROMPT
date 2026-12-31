@@ -1,0 +1,71 @@
+name: Modern runtime release gates (strict)
+# The modernization branch is a non-release workbench. Do not launch a
+# known-failing audit on every research push. Any proposed integration
+# must run this full gate; manual invocation never skips the audit.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'protocol/verification-runtime/**'
+      - 'protocol/cleanroom/**'
+      - 'proofs/**'
+      - '.github/workflows/modern-runtime.yml'
+permissions:
+  contents: read
+jobs:
+  preflight:
+    name: Locked candidate and runtime security checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: |
+          cargo fmt --manifest-path protocol/cleanroom/Cargo.toml --check
+          cargo fmt --manifest-path protocol/verification-runtime/Cargo.toml --check
+          cargo check --locked --manifest-path protocol/cleanroom/Cargo.toml
+          cargo clippy --locked --manifest-path protocol/cleanroom/Cargo.toml -- -D warnings
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit --file protocol/cleanroom/Cargo.lock --deny warnings
+      - run: cargo audit --file protocol/verification-runtime/Cargo.lock --deny warnings
+      - run: cargo clippy --locked --manifest-path protocol/verification-runtime/Cargo.toml --tests -- -D warnings
+  execution:
+    name: Reproducible SBF and modern transaction security suite
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: |
+          curl --proto '=https' --tlsv1.2 -sSfL https://release.anza.xyz/v2.3.13/install -o /tmp/agave-install.sh
+          sh /tmp/agave-install.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - run: |
+          sha256sum protocol/cleanroom/Cargo.lock protocol/verification-runtime/Cargo.lock
+          cargo build-sbf --tools-version v1.52 --manifest-path protocol/cleanroom/Cargo.toml --sbf-out-dir "$PWD/sbf-output" -- --locked
+          test -s sbf-output/first_prompt.so
+          cargo clean --manifest-path protocol/cleanroom/Cargo.toml
+          cargo build-sbf --tools-version v1.52 --manifest-path protocol/cleanroom/Cargo.toml --sbf-out-dir "$PWD/sbf-repeat" -- --locked
+          cmp sbf-output/first_prompt.so sbf-repeat/first_prompt.so
+          sha256sum sbf-output/first_prompt.so
+          git diff --exit-code -- protocol/cleanroom/Cargo.lock protocol/verification-runtime/Cargo.lock
+      - run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - working-directory: proofs
+        run: |
+          lean Cap.lean
+          lean Executable.lean
+          lean --run Executable.lean > "$RUNNER_TEMP/lean-vectors.csv"
+          test "$(wc -l < "$RUNNER_TEMP/lean-vectors.csv")" -eq 24
+      - run: python3 tests/model_test.py
+      - run: |
+          BPF_OUT_DIR="$PWD/sbf-output" FIRST_PROMPT_VECTORS="$RUNNER_TEMP/lean-vectors.csv" cargo test --locked --manifest-path protocol/verification-runtime/Cargo.toml --test runtime -- --test-threads=1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: modern-runtime-verified-sbf
+          path: sbf-output/first_prompt.so
+          if-no-files-found: error
