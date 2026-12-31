@@ -1,6 +1,8 @@
 # $2027 | FIRST PROMPT
 
-**2027 is the genesis, not the expiration date.**
+**THE YEAR WE BUILD: 365 days. 2,027 opportunities. One community.**
+
+January 1 marks community genesis, not a claim launch. Distribution is planned throughout 2027 after security, funding and deployment approval. The existing protocol timestamp remains an earliest eligibility bound, not a guarantee of availability.
 
 Open-source infrastructure for community-sponsored AI access, Solana distribution and Lean 4 formal verification.
 
@@ -12,7 +14,7 @@ Open-source infrastructure for community-sponsored AI access, Solana distributio
 
 | Parameter | Proposed rule |
 |---|---|
-| Opening | January 1, 2027, 00:00 EST (05:00 UTC) |
+| Earliest protocol eligibility | January 1, 2027, 00:00 EST (05:00 UTC); actual claims disabled pending approval |
 | Passes | 2,027 |
 | Output tokens per pass | 2,027 |
 | Total output tokens | 4,108,729 |
@@ -25,6 +27,15 @@ Token mint: `8LfGm2V7n27JRxdNuJsWoWJxHCwtDGZUxU3SU1wpump`
 
 Genesis 001 is a standalone responsive prototype with a countdown, illustrative pass lights, DexScreener market polling, observed price chart, read-only Phantom connection, local planning template and serialized claim demonstration. It does not distribute real passes or call AI providers. Browser time is illustrative; the proposed protocol uses Solana Clock.
 
+## 2027 community roadmap
+
+- Q1 Foundation: verification, devnet and sponsorship infrastructure.
+- Q2 Creation: target verified AI distributions and creation records.
+- Q3 Expansion: open-source integrations and sponsorship opportunities.
+- Q4 Legacy: publish verified achievements and the roadmap beyond 2027.
+
+These are targets, not guaranteed dates. The frontend includes a year progress indicator and local salted SHA-256 creation commitments with JSON export. These are not signed, timestamp-attested or registered on-chain. The private payload is included in the export; keep it private. No treasury or provider integration is live.
+
 ## Architecture
 
 - [Solana program](protocol/src/lib.rs): canonical distribution and wallet receipt PDAs, fixed opening and cap, signer validation, atomic receipt creation, prefunded PDA initialization. No admin mint instruction in current source.
@@ -35,6 +46,8 @@ Genesis 001 is a standalone responsive prototype with a countdown, illustrative 
 - [Legacy specification](Verification.lean): earlier model, not covered by current CI.
 
 ## Verification evidence
+
+Later main-branch [run 53018194195](https://github.com/pokfinder/FIRST-PROMPT/actions/runs/53018194195) passed repeated SBF binary comparison and four SBF runtime tests including 24 Lean-generated reference cases, but failed the dependency audit. This is finite conformance testing, not a full executable refinement proof. Security remediation is isolated on `build004/security-remediation`; no production release is approved. The historical table below describes the earlier run only.
 
 GitHub Actions [run 53011554110](https://github.com/pokfinder/FIRST-PROMPT/actions/runs/53011554110) completed successfully for commit `20357f376cb35a4ac9f3113c227b5e39a689accc`.
 
