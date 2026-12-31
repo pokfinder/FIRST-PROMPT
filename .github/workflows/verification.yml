@@ -75,18 +75,15 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          mkdir -p /tmp/contract/src
-          cp protocol/src/lib.rs /tmp/contract/src/lib.rs
-          python3 -c 'from pathlib import Path; s=Path("protocol/Cargo.toml").read_text(); a,b=s.split("[dev-dependencies]",1); Path("/tmp/contract/Cargo.toml").write_text(a+"[features]"+b.split("[features]",1)[1])'
-          cargo generate-lockfile --manifest-path /tmp/contract/Cargo.toml
-          cargo tree --locked --manifest-path /tmp/contract/Cargo.toml --target all -e normal,build
+          cargo generate-lockfile --manifest-path protocol/production/Cargo.toml
+          cargo tree --locked --manifest-path protocol/production/Cargo.toml --target all -e normal,build
           cargo install cargo-audit --locked
-          cargo audit --file /tmp/contract/Cargo.lock --deny warnings
+          cargo audit --file protocol/production/Cargo.lock --deny warnings
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: production-audit-lock
-          path: /tmp/contract/Cargo.lock
+          path: protocol/production/Cargo.lock
   dependency-audit:
     needs: lock
     runs-on: ubuntu-latest
@@ -137,10 +134,12 @@ jobs:
           cargo build-sbf --help
           rustc --version
           cargo --version
-          cargo build-sbf --tools-version v1.52 --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-output" -- --locked
+          cargo generate-lockfile --manifest-path protocol/production/Cargo.toml
+          sha256sum protocol/production/Cargo.lock
+          cargo build-sbf --tools-version v1.52 --manifest-path protocol/production/Cargo.toml --sbf-out-dir "$PWD/sbf-output" -- --locked
           test -s sbf-output/first_prompt.so
-          cargo clean --manifest-path protocol/Cargo.toml
-          cargo build-sbf --tools-version v1.52 --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-repeat" -- --locked
+          cargo clean --manifest-path protocol/production/Cargo.toml
+          cargo build-sbf --tools-version v1.52 --manifest-path protocol/production/Cargo.toml --sbf-out-dir "$PWD/sbf-repeat" -- --locked
           cmp sbf-output/first_prompt.so sbf-repeat/first_prompt.so
           sha256sum sbf-output/first_prompt.so
       - run: |
