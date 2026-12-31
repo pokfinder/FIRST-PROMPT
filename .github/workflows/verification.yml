@@ -101,9 +101,13 @@ jobs:
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
       - run: |
           cargo build-sbf --version
-          cargo build-sbf --tools-version v1.48 --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-output" -- --locked
+          cargo build-sbf --help
+          rustc --version
+          cargo --version
+          cargo build-sbf --tools-version v1.52 --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-output" -- --locked
           test -s sbf-output/first_prompt.so
-          cargo build-sbf --tools-version v1.48 --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-repeat" -- --locked
+          cargo clean --manifest-path protocol/Cargo.toml
+          cargo build-sbf --tools-version v1.52 --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-repeat" -- --locked
           cmp sbf-output/first_prompt.so sbf-repeat/first_prompt.so
           sha256sum sbf-output/first_prompt.so
       - run: |
