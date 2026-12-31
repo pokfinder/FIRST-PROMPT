@@ -4,6 +4,14 @@ Status: **HOLD**. These are independent experiments, not release-approved depend
 
 Baseline: [strict verification run 53030029548](https://github.com/pokfinder/FIRST-PROMPT/actions/runs/53030029548). Production audit, strict lint, reproducible SBF, ten runtime tests and 24 Lean vectors passed. Runtime audit and final gate failed. No deployment or release is authorized.
 
+## Combined candidate results
+
+Commit `24cd5470ea270de19b745ff2cf67c0a644e6308d` passed [combined verification](https://github.com/pokfinder/FIRST-PROMPT/actions/runs/53038614465). Production and runtime dependency audits passed with warnings denied. Strict lint passed. Ten upstream secp256k1 compatibility tests and ten SBF runtime tests passed. The Lean toolchain generated 24 vectors. The rebuilt contract matched the baseline SHA-256 `c44ed2ff83b25f064ffdca0ef5e61bcfcfe8a151b0f48801ff187081bb3b516b`.
+
+The [audit tool verification](https://github.com/pokfinder/FIRST-PROMPT/actions/runs/53036855406) passed a separate strict scan of its refreshed 363-package lockfile, then rebuilt the scanner and repeated that scan. The [standalone compatibility job](https://github.com/pokfinder/FIRST-PROMPT/actions/runs/53038614626) also ran ten upstream tests. The complete suite requires a nonzero compatibility test count.
+
+These results verify the branch candidate. Release promotion still requires the repository's release gate, review of the pinned dependency sources and lockfiles, and release approval.
+
 ## Candidate changes
 
 - Bincode: exact serialization diff from [Solana ZK SDK commit be683a465b6cd97b4984a2eb5e08b717a09b3678](https://github.com/solana-program/zk-elgamal-proof/commit/be683a465b6cd97b4984a2eb5e08b717a09b3678), applied to registry SDK 8.1.0 with zero fuzz. Preserve registry proof-interface 1.0.0 and POD 0.1.2 identities. The earlier full Git replacement removed the advisory but failed compilation with 12 incompatible trait errors. Do not promote that earlier candidate.
