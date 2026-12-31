@@ -110,7 +110,6 @@ jobs:
                    // general case
           """
           # Preserve the exact upstream diff, including regression tests. Fail on source drift.
-          patch = patch.replace("\n          ", "\n")
           (original/"zk-upstream.patch").write_text(patch)
           subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1"], cwd=zk, input=patch, text=True, check=True)
           target = root/"Cargo.toml"
