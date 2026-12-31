@@ -10,13 +10,30 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 tests/model_test.py
-  rust:
+  lock:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: cargo check --manifest-path protocol/Cargo.toml
+      - run: cargo generate-lockfile --manifest-path protocol/Cargo.toml
+      - uses: actions/upload-artifact@v5
+        with:
+          name: dependency-lock
+          path: protocol/Cargo.lock
+          if-no-files-found: error
+  rust:
+    needs: lock
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: dependency-lock
+          path: protocol
+      - run: cargo check --locked --manifest-path protocol/Cargo.toml
   lean:
     runs-on: ubuntu-latest
     steps:
@@ -29,46 +46,52 @@ jobs:
       - working-directory: proofs
         run: lean Cap.lean
   runtime:
+    needs: lock
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: cargo test --manifest-path protocol/Cargo.toml --test runtime
+      - uses: actions/download-artifact@v5
+        with:
+          name: dependency-lock
+          path: protocol
+      - run: cargo test --locked --manifest-path protocol/Cargo.toml --test runtime
   dependency-audit:
+    needs: lock
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: |
-          if [ ! -f protocol/Cargo.lock ]; then
-            cargo generate-lockfile --manifest-path protocol/Cargo.toml
-          fi
-          sha256sum protocol/Cargo.lock
-      - uses: actions/upload-artifact@v5
+      - uses: actions/download-artifact@v5
         with:
           name: dependency-lock
-          path: protocol/Cargo.lock
-          if-no-files-found: error
+          path: protocol
+      - run: sha256sum protocol/Cargo.lock
       - run: cargo install cargo-audit --locked
       - run: cargo audit --file protocol/Cargo.lock
   sbf:
+    needs: lock
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: dependency-lock
+          path: protocol
       - run: |
-          curl --proto '=https' --tlsv1.2 -sSfL https://release.anza.xyz/v2.1.0/install -o /tmp/agave-install.sh
+          curl --proto '=https' --tlsv1.2 -sSfL https://release.anza.xyz/v2.3.13/install -o /tmp/agave-install.sh
           sh /tmp/agave-install.sh
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
       - run: |
           cargo build-sbf --version
-          cargo build-sbf --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-output"
+          cargo build-sbf --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-output" -- --locked
           test -s sbf-output/first_prompt.so
           sha256sum sbf-output/first_prompt.so
       - uses: actions/upload-artifact@v5
