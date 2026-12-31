@@ -202,8 +202,8 @@ jobs:
           cargo update -p quinn-udp --precise 0.5.16
           cargo update -p serde_json --precise 1.0.157
           cargo update -p url --precise 2.5.9
-          cargo update -p heapless --precise 0.9.4
-          cargo update -p rustix@1.1.4 --precise 1.1.6
+          cargo update -p rustix@1.1.5 --precise 1.1.6
+          cargo tree --locked --invert heapless | tee "$RUNNER_TEMP/auditor/heapless-tree.txt"
           sha256sum Cargo.lock
           cargo install cargo-audit --version 0.23.0 --locked --root "$RUNNER_TEMP/bootstrap"
           "$RUNNER_TEMP/bootstrap/bin/cargo-audit" audit --file Cargo.lock --deny warnings
@@ -213,5 +213,7 @@ jobs:
         if: ${{ always() }}
         with:
           name: auditor-lock-evidence
-          path: ${{ runner.temp }}/auditor/Cargo.lock
+          path: |
+            ${{ runner.temp }}/auditor/Cargo.lock
+            ${{ runner.temp }}/auditor/heapless-tree.txt
           if-no-files-found: error
