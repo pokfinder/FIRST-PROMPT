@@ -1,8 +1,13 @@
 name: Modern runtime release gates (strict)
-# The modernization branch is a non-release workbench. Do not launch a
-# known-failing audit on every research push. Any proposed integration
-# must run this full gate; manual invocation never skips the audit.
+# Run every verification category independently; the final gate requires all.
 on:
+  push:
+    branches: ['build004/runtime-modernization']
+    paths:
+      - 'protocol/verification-runtime/**'
+      - 'protocol/cleanroom/**'
+      - 'proofs/**'
+      - '.github/workflows/modern-runtime.yml'
   workflow_dispatch:
   pull_request:
     paths:
@@ -14,7 +19,7 @@ permissions:
   contents: read
 jobs:
   preflight:
-    name: Locked candidate and runtime security checks
+    name: Locked candidate and runtime lint checks
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -26,13 +31,27 @@ jobs:
           cargo fmt --manifest-path protocol/verification-runtime/Cargo.toml --check
           cargo check --locked --manifest-path protocol/cleanroom/Cargo.toml
           cargo clippy --locked --manifest-path protocol/cleanroom/Cargo.toml -- -D warnings
+      - run: cargo clippy --locked --manifest-path protocol/verification-runtime/Cargo.toml --tests -- -D warnings
+  production-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - run: cargo install cargo-audit --version 0.23.0 --locked
       - run: cargo audit --file protocol/cleanroom/Cargo.lock --deny warnings
+  runtime-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-audit --version 0.23.0 --locked
       - run: cargo audit --file protocol/verification-runtime/Cargo.lock --deny warnings
-      - run: cargo clippy --locked --manifest-path protocol/verification-runtime/Cargo.toml --tests -- -D warnings
   execution:
     name: Reproducible SBF and modern transaction security suite
-    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -69,3 +88,22 @@ jobs:
           name: modern-runtime-verified-sbf
           path: sbf-output/first_prompt.so
           if-no-files-found: error
+
+  release-gate:
+    name: Mandatory release gate (all checks required)
+    if: ${{ always() }}
+    needs: [preflight, production-audit, runtime-audit, execution]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject any failure, cancellation or skipped prerequisite
+        env:
+          LINT: ${{ needs.preflight.result }}
+          PRODUCTION: ${{ needs.production-audit.result }}
+          RUNTIME: ${{ needs.runtime-audit.result }}
+          EXECUTION: ${{ needs.execution.result }}
+        run: |
+          printf 'lint=%s production=%s runtime=%s execution=%s\n' "$LINT" "$PRODUCTION" "$RUNTIME" "$EXECUTION"
+          test "$LINT" = success
+          test "$PRODUCTION" = success
+          test "$RUNTIME" = success
+          test "$EXECUTION" = success
