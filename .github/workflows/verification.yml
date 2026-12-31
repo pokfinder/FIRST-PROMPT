@@ -36,3 +36,43 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo test --manifest-path protocol/Cargo.toml --test runtime
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: |
+          if [ ! -f protocol/Cargo.lock ]; then
+            cargo generate-lockfile --manifest-path protocol/Cargo.toml
+          fi
+          sha256sum protocol/Cargo.lock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-lock
+          path: protocol/Cargo.lock
+          if-no-files-found: error
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit --file protocol/Cargo.lock
+  sbf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: |
+          curl --proto '=https' --tlsv1.2 -sSfL https://release.anza.xyz/v2.1.0/install -o /tmp/agave-install.sh
+          sh /tmp/agave-install.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - run: |
+          cargo build-sbf --version
+          cargo build-sbf --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-output"
+          test -s sbf-output/first_prompt.so
+          sha256sum sbf-output/first_prompt.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: first-prompt-sbf
+          path: sbf-output/first_prompt.so
+          if-no-files-found: error
