@@ -60,3 +60,25 @@ async fn duplicate_and_atomic_rollback(){
  assert!(submit(&mut c,id,&b).await);
  assert_eq!(c.banks_client.get_account(state).await.unwrap().unwrap().data,2u16.to_le_bytes());
 }
+
+#[tokio::test]
+async fn competing_final_pass(){
+ let id=Pubkey::new_unique();let a=Keypair::new();let b=Keypair::new();
+ let state=Pubkey::find_program_address(&[b"distribution"],&id).0;
+ let mut t=ProgramTest::new("first_prompt",id,processor!(process));
+ t.add_account(state,Account{lamports:10_000_000,data:2026u16.to_le_bytes().to_vec(),owner:id,executable:false,rent_epoch:0});
+ for w in [&a,&b]{t.add_account(w.pubkey(),Account{lamports:10_000_000,data:vec![],owner:system_program::id(),executable:false,rent_epoch:0});}
+ let mut c=t.start_with_context().await;
+ let mut clock:Clock=c.banks_client.get_sysvar().await.unwrap();clock.unix_timestamp=OPEN;c.set_sysvar(&clock);
+ let hash=c.banks_client.get_latest_blockhash().await.unwrap();
+ let txa=Transaction::new_signed_with_payer(&[claim(id,a.pubkey(),a.pubkey())],Some(&a.pubkey()),&[&a],hash);
+ let txb=Transaction::new_signed_with_payer(&[claim(id,b.pubkey(),b.pubkey())],Some(&b.pubkey()),&[&b],hash);
+ let mut other=c.banks_client.clone();
+ let (ra,rb)=tokio::join!(c.banks_client.process_transaction(txa),other.process_transaction(txb));
+ assert_ne!(ra.is_ok(),rb.is_ok());
+ assert_eq!(c.banks_client.get_account(state).await.unwrap().unwrap().data,2027u16.to_le_bytes());
+ for (w,ok) in [(&a,ra.is_ok()),(&b,rb.is_ok())]{
+ let key=Pubkey::find_program_address(&[b"receipt",w.pubkey().as_ref()],&id).0;
+ assert_eq!(c.banks_client.get_account(key).await.unwrap().is_some(),ok);
+ }
+}
