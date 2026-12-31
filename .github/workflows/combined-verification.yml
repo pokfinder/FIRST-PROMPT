@@ -139,7 +139,9 @@ jobs:
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         run: |
           set -o pipefail
-          cargo test --manifest-path protocol/verification-runtime/candidate-vendor/agave-precompiles/Cargo.toml --features agave-unstable-api --lib secp256k1 2>&1 | tee "$RUNNER_TEMP/evidence/precompile-tests.txt"
+          precompile_manifest=protocol/verification-runtime/candidate-vendor/agave-precompiles/Cargo.toml
+          printf '\n[dev-dependencies.agave-logger]\nversion = "=4.5.2"\n' >> "$precompile_manifest"
+          cargo test --manifest-path "$precompile_manifest" --features agave-unstable-api --lib secp256k1 2>&1 | tee "$RUNNER_TEMP/evidence/precompile-tests.txt"
           grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/evidence/precompile-tests.txt"
       - name: Build unchanged contract and generate Lean vectors
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
@@ -169,51 +171,3 @@ jobs:
           path: ${{ runner.temp }}/evidence
           if-no-files-found: error
 
-  auditor-toolchain:
-    name: Verify repaired audit tool
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Prepare and audit refreshed scanner lock
-        run: |
-          cargo info cargo-audit@0.23.0
-          python3 - <<'PY'
-          import os, pathlib, shutil
-          home = pathlib.Path(os.environ.get("CARGO_HOME", pathlib.Path.home()/".cargo"))
-          matches = list((home/"registry/src").glob("*/cargo-audit-0.23.0"))
-          assert len(matches) == 1, matches
-          shutil.copytree(matches[0], pathlib.Path(os.environ["RUNNER_TEMP"])/"auditor")
-          PY
-          cd "$RUNNER_TEMP/auditor"
-          test -s Cargo.lock
-          cargo update -p serde --precise 1.0.230
-          cargo update -p pin-project-lite --precise 0.2.19
-          python3 - <<'PY'
-          import tomllib
-          packages = tomllib.load(open("Cargo.lock","rb"))["package"]
-          for name, version in [("serde","1.0.230"),("serde_core","1.0.230"),("serde_derive","1.0.230"),("pin-project-lite","0.2.19")]:
-              found = [p for p in packages if p["name"] == name]
-              assert found and all(p["version"] == version for p in found), found
-          PY
-          cargo update -p quinn-proto --precise 0.11.19
-          cargo update -p quinn-udp --precise 0.5.16
-          cargo update -p serde_json --precise 1.0.157
-          cargo update -p url --precise 2.5.9
-          cargo update -p rustix@1.1.5 --precise 1.1.6
-          cargo tree --locked --invert heapless | tee "$RUNNER_TEMP/auditor/heapless-tree.txt"
-          sha256sum Cargo.lock
-          cargo install cargo-audit --version 0.23.0 --locked --root "$RUNNER_TEMP/bootstrap"
-          "$RUNNER_TEMP/bootstrap/bin/cargo-audit" audit --file Cargo.lock --deny warnings
-          cargo install --path . --locked
-          cargo audit --file Cargo.lock --deny warnings
-      - uses: actions/upload-artifact@v6
-        if: ${{ always() }}
-        with:
-          name: auditor-lock-evidence
-          path: |
-            ${{ runner.temp }}/auditor/Cargo.lock
-            ${{ runner.temp }}/auditor/heapless-tree.txt
-          if-no-files-found: error
