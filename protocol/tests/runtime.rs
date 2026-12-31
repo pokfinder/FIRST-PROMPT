@@ -19,7 +19,7 @@ async fn final_pass_and_prefunding(){
  let id=Pubkey::new_unique();let a=Keypair::new();let b=Keypair::new();
  let state=Pubkey::find_program_address(&[b"distribution"],&id).0;
  let receipt=Pubkey::find_program_address(&[b"receipt",a.pubkey().as_ref()],&id).0;
- let mut t=ProgramTest::new("first_prompt",id,processor!(process));
+ let mut t=test_program(id);
  t.add_account(state,Account{lamports:10_000_000,data:2026u16.to_le_bytes().to_vec(),owner:id,executable:false,rent_epoch:0});
  for w in [&a,&b]{t.add_account(w.pubkey(),Account{lamports:10_000_000,data:vec![],owner:system_program::id(),executable:false,rent_epoch:0});}
  t.add_account(receipt,Account{lamports:10_000_000,data:vec![],owner:system_program::id(),executable:false,rent_epoch:0});
@@ -42,7 +42,7 @@ async fn duplicate_and_atomic_rollback(){
  let id=Pubkey::new_unique();let a=Keypair::new();let b=Keypair::new();
  let state=Pubkey::find_program_address(&[b"distribution"],&id).0;
  let receipt=Pubkey::find_program_address(&[b"receipt",b.pubkey().as_ref()],&id).0;
- let mut t=ProgramTest::new("first_prompt",id,processor!(process));
+ let mut t=test_program(id);
  t.add_account(state,Account{lamports:10_000_000,data:0u16.to_le_bytes().to_vec(),owner:id,executable:false,rent_epoch:0});
  for w in [&a,&b]{t.add_account(w.pubkey(),Account{lamports:10_000_000,data:vec![],owner:system_program::id(),executable:false,rent_epoch:0});}
  let mut c=t.start_with_context().await;
@@ -66,7 +66,7 @@ async fn duplicate_and_atomic_rollback(){
 async fn competing_final_pass(){
  let id=Pubkey::new_unique();let a=Keypair::new();let b=Keypair::new();
  let state=Pubkey::find_program_address(&[b"distribution"],&id).0;
- let mut t=ProgramTest::new("first_prompt",id,processor!(process));
+ let mut t=test_program(id);
  t.add_account(state,Account{lamports:10_000_000,data:2026u16.to_le_bytes().to_vec(),owner:id,executable:false,rent_epoch:0});
  for w in [&a,&b]{t.add_account(w.pubkey(),Account{lamports:10_000_000,data:vec![],owner:system_program::id(),executable:false,rent_epoch:0});}
  let c=t.start_with_context().await;
@@ -82,4 +82,49 @@ async fn competing_final_pass(){
  let key=Pubkey::find_program_address(&[b"receipt",w.pubkey().as_ref()],&id).0;
  assert_eq!(c.banks_client.get_account(key).await.unwrap().is_some(),ok);
  }
+}
+
+fn test_program(id:Pubkey)->ProgramTest {
+ if std::env::var_os("FIRST_PROMPT_SBF").is_some() {
+   ProgramTest::new("first_prompt",id,None)
+ } else {
+   ProgramTest::new("first_prompt",id,processor!(process))
+ }
+}
+
+#[tokio::test]
+async fn lean_reference_vectors(){
+ let Ok(path)=std::env::var("FIRST_PROMPT_VECTORS") else {
+   assert!(std::env::var_os("FIRST_PROMPT_SBF").is_none(),"SBF requires Lean vectors");
+   return
+ };
+ let vectors=std::fs::read_to_string(path).unwrap();
+ let mut seen=0;
+ for line in vectors.lines(){
+   let v:Vec<i64>=line.split(',').map(|x|x.parse().unwrap()).collect();
+   assert_eq!(v.len(),5);
+   let (now,n,dup,err,next)=(v[0],v[1] as u16,v[2]!=0,v[3] as u32,v[4] as u16);
+   let id=Pubkey::new_unique();let w=Keypair::new();
+   let state=Pubkey::find_program_address(&[b"distribution"],&id).0;
+   let receipt=Pubkey::find_program_address(&[b"receipt",w.pubkey().as_ref()],&id).0;
+   let mut t=test_program(id);
+   t.add_account(state,Account{lamports:10_000_000,data:n.to_le_bytes().to_vec(),owner:id,executable:false,rent_epoch:0});
+   t.add_account(w.pubkey(),Account{lamports:10_000_000,data:vec![],owner:system_program::id(),executable:false,rent_epoch:0});
+   if dup {let mut data=w.pubkey().to_bytes().to_vec();data.extend_from_slice(&1u16.to_le_bytes());t.add_account(receipt,Account{lamports:10_000_000,data,owner:id,executable:false,rent_epoch:0});}
+   let c=t.start_with_context().await;
+   let mut clock:Clock=c.banks_client.get_sysvar().await.unwrap();clock.unix_timestamp=now;c.set_sysvar(&clock);
+   let hash=c.banks_client.get_latest_blockhash().await.unwrap();
+   let tx=Transaction::new_signed_with_payer(&[claim(id,c.payer.pubkey(),w.pubkey())],Some(&c.payer.pubkey()),&[&c.payer,&w],hash);
+   let result=c.banks_client.process_transaction(tx).await;
+   if err==0 {assert!(result.is_ok(),"{line}: {result:?}");} else {
+      let msg=format!("{:?}",result.unwrap_err());
+      assert!(msg.contains(&format!("Custom({err})")),"{line}: {msg}");
+   }
+   assert_eq!(c.banks_client.get_account(state).await.unwrap().unwrap().data,next.to_le_bytes(),"{line}");
+   let r=c.banks_client.get_account(receipt).await.unwrap();
+   assert_eq!(r.is_some(),dup||err==0,"{line}");
+   if err==0 {let r=r.unwrap();assert_eq!(r.owner,id);assert_eq!(&r.data[..32],w.pubkey().as_ref());assert_eq!(&r.data[32..],&next.to_le_bytes());}
+   seen+=1;
+ }
+ assert_eq!(seen,24);
 }
