@@ -1,4 +1,4 @@
-name: Upstream dependency remediation experiment
+name: Targeted upstream backport verification
 # Research only. This does not replace or satisfy the mandatory release gate.
 on:
   push:
@@ -21,27 +21,104 @@ jobs:
           cargo fetch --locked --manifest-path protocol/verification-runtime/Cargo.toml
           mkdir -p "$RUNNER_TEMP/upstream" "$RUNNER_TEMP/evidence"
           python3 - <<'PY'
-          import os, pathlib, shutil, tomllib
+          import os, pathlib, shutil, tomllib, re, subprocess
           home = pathlib.Path(os.environ.get("CARGO_HOME", pathlib.Path.home()/".cargo"))
-          matches = list((home/"registry/src").glob("*/solana-genesis-config-5.0.2"))
-          assert len(matches) == 1, matches
-          dest = pathlib.Path(os.environ["RUNNER_TEMP"])/"upstream"/"solana-genesis-config"
-          shutil.copytree(matches[0], dest)
-          manifest = dest/"Cargo.toml"
-          text = manifest.read_text()
-          original = tomllib.loads(text)
-          assert original["package"]["version"] == "5.0.2"
-          import re
-          text, n = re.subn(r'(\[dependencies\.memmap2\]\s*\nversion\s*=\s*)"0\.5\.10"', r'\g<1>"=0.9.12"', text)
-          assert n == 1, "unexpected upstream manifest; do not patch blindly"
+          root = pathlib.Path("protocol/verification-runtime")
+          vendor = root/"candidate-vendor"
+          vendor.mkdir()
+          def copy_crate(name, version):
+              matches = list((home/"registry/src").glob(f"*/{name}-{version}"))
+              assert len(matches) == 1, matches
+              dest = vendor/name
+              shutil.copytree(matches[0], dest)
+              assert tomllib.loads((dest/"Cargo.toml").read_text())["package"]["version"] == version
+              return dest
+          genesis = copy_crate("solana-genesis-config", "5.0.2")
+          manifest = genesis/"Cargo.toml"
+          text, n = re.subn(r'(\[dependencies\.memmap2\]\s*\nversion\s*=\s*)"0\.5\.10"', r'\g<1>"=0.9.12"', manifest.read_text())
+          assert n == 1
           manifest.write_text(text)
-          assert tomllib.loads(text)["dependencies"]["memmap2"]["version"] == "=0.9.12"
-          target = pathlib.Path("protocol/verification-runtime/Cargo.toml")
+          zk = copy_crate("solana-zk-sdk", "8.1.0")
+          manifest = zk/"Cargo.toml"
+          text = manifest.read_text()
+          # Only the serialization dependency changes. All proof interface dependencies stay registry-sourced.
+          text, n = re.subn(r'(?ms)^\[dependencies\.bincode\]\n.*?(?=^\[|\Z)', '', text)
+          assert n == 1
+          assert "[dependencies.wincode]" not in text
+          text += '\n[dependencies.wincode]\nversion = "=0.6.3"\nfeatures = ["std"]\ndefault-features = false\n'
+          if "[dev-dependencies.bincode]" not in text:
+              text += '\n[dev-dependencies.bincode]\nversion = "1.3.3"\n'
+          manifest.write_text(text)
+          original = pathlib.Path(os.environ["RUNNER_TEMP"])/"evidence"
+          patch = """--- a/src/encryption/discrete_log.rs
+          +++ b/src/encryption/discrete_log.rs
+          @@ -82,12 +82,16 @@ fn decode_u32_precomputation() -> DecodePrecomputation {
+               DecodePrecomputation(hashmap)
+           }
+           
+          +static DECODE_PRECOMPUTATION_FOR_G_BYTES: &[u8] =
+          +    include_bytes!("decode_u32_precomputation_for_G.bincode");
+          +
+           /// Pre-computed `HashMap` needed for decryption. The `HashMap` is independent of (works for) any key.
+           pub static DECODE_PRECOMPUTATION_FOR_G: std::sync::LazyLock<DecodePrecomputation> =
+               std::sync::LazyLock::new(|| {
+          -        static DECODE_PRECOMPUTATION_FOR_G_BINCODE: &[u8] =
+          -            include_bytes!("decode_u32_precomputation_for_G.bincode");
+          -        bincode::deserialize(DECODE_PRECOMPUTATION_FOR_G_BINCODE).unwrap_or_default()
+          +        DecodePrecomputation(
+          +            wincode::deserialize(DECODE_PRECOMPUTATION_FOR_G_BYTES)
+          +                .expect("embedded discrete log precomputation is malformed"),
+          +        )
+               });
+           
+           /// Solves the discrete log instance using a 16/16 bit offline/online split
+          @@ -258,12 +262,34 @@ mod tests {
+                           "src/encryption/decode_u32_precomputation_for_G.bincode",
+                       ))
+                       .unwrap();
+          -            f.write_all(&bincode::serialize(&decode_u32_precomputation_for_G).unwrap())
+          +            f.write_all(&wincode::serialize(&decode_u32_precomputation_for_G.0).unwrap())
+                           .unwrap();
+                       panic!("Rebuild and run this test again");
+                   }
+               }
+           
+          +    #[test]
+          +    fn test_wincode_decodes_embedded_precomputation() {
+          +        let decoded: HashMap<[u8; RISTRETTO_POINT_LEN], u16> =
+          +            wincode::deserialize(DECODE_PRECOMPUTATION_FOR_G_BYTES).unwrap();
+          +        assert_eq!(decoded.len(), TWO16 as usize);
+          +        assert_eq!(decoded, decode_u32_precomputation().0);
+          +
+          +        let bincode_decoded: DecodePrecomputation =
+          +            bincode::deserialize(DECODE_PRECOMPUTATION_FOR_G_BYTES).unwrap();
+          +        assert_eq!(decoded, bincode_decoded.0);
+          +    }
+          +
+          +    #[test]
+          +    fn test_wincode_serialize_matches_embedded_layout() {
+          +        let encoded = wincode::serialize(&DECODE_PRECOMPUTATION_FOR_G.0).unwrap();
+          +        assert_eq!(encoded.len(), DECODE_PRECOMPUTATION_FOR_G_BYTES.len());
+          +
+          +        let decoded: HashMap<[u8; RISTRETTO_POINT_LEN], u16> =
+          +            wincode::deserialize(&encoded).unwrap();
+          +        assert_eq!(decoded, DECODE_PRECOMPUTATION_FOR_G.0);
+          +    }
+          +
+               #[test]
+               fn test_decode_correctness() {
+                   // general case
+          """
+          # Preserve the exact upstream diff, including regression tests. Fail on source drift.
+          patch = patch.replace("\n          ", "\n")
+          (original/"zk-upstream.patch").write_text(patch)
+          subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1"], cwd=zk, input=patch, text=True, check=True)
+          target = root/"Cargo.toml"
           assert "[patch.crates-io]" not in target.read_text()
           with target.open("a") as f:
               f.write('\n[patch.crates-io]\n')
-              f.write('solana-zk-sdk = { git = "https://github.com/solana-program/zk-elgamal-proof", rev = "be683a465b6cd97b4984a2eb5e08b717a09b3678" }\n')
-              f.write(f'solana-genesis-config = {{ path = "{dest}" }}\n')
+              f.write('solana-zk-sdk = { path = "candidate-vendor/solana-zk-sdk" }\n')
+              f.write('solana-genesis-config = { path = "candidate-vendor/solana-genesis-config" }\n')
           PY
           cargo update --manifest-path protocol/verification-runtime/Cargo.toml -p solana-zk-sdk -p solana-genesis-config
           cargo metadata --locked --manifest-path protocol/verification-runtime/Cargo.toml --format-version 1 > "$RUNNER_TEMP/evidence/metadata.json"
@@ -49,18 +126,20 @@ jobs:
           import json, os, pathlib
           p = pathlib.Path(os.environ["RUNNER_TEMP"])/"evidence"
           packages = json.loads((p/"metadata.json").read_text())["packages"]
-          zk = [x for x in packages if x["name"] == "solana-zk-sdk"]
-          genesis = [x for x in packages if x["name"] == "solana-genesis-config"]
-          assert len(zk) == 1 and "be683a465b6cd97b4984a2eb5e08b717a09b3678" in (zk[0]["source"] or ""), zk
-          assert len(genesis) == 1 and genesis[0]["source"] is None, genesis
-          assert any(x["name"] == "memmap2" and x["version"] == "0.9.12" for x in packages)
-          for x in packages:
-              if x["name"] in {"bincode","chrono","humantime","libsecp256k1","paste","memmap2"}:
-                  print(x["name"], x["version"], x["source"])
+          for name, version in [("solana-zk-sdk","8.1.0"),("solana-genesis-config","5.0.2")]:
+              found = [x for x in packages if x["name"] == name]
+              assert len(found) == 1 and found[0]["source"] is None and found[0]["version"] == version, found
+          for name, version in [("solana-zk-elgamal-proof-interface","1.0.0"),("solana-zk-sdk-pod","0.1.2")]:
+              found = [x for x in packages if x["name"] == name]
+              assert len(found) == 1 and found[0]["version"] == version and found[0]["source"].startswith("registry+"), found
+          assert not any(x["name"] == "bincode" for x in packages)
+          assert not any(x["name"] == "memmap2" and x["version"] != "0.9.12" for x in packages)
+          assert any(x["name"] == "memmap2" for x in packages)
           PY
           cp protocol/verification-runtime/Cargo.lock "$RUNNER_TEMP/evidence/Cargo.lock"
           cp protocol/verification-runtime/Cargo.toml "$RUNNER_TEMP/evidence/Cargo.toml"
-          cp "$RUNNER_TEMP/upstream/solana-genesis-config/Cargo.toml" "$RUNNER_TEMP/evidence/genesis-Cargo.toml"
+          cp protocol/verification-runtime/candidate-vendor/solana-genesis-config/Cargo.toml "$RUNNER_TEMP/evidence/genesis-Cargo.toml"
+          cp protocol/verification-runtime/candidate-vendor/solana-zk-sdk/Cargo.toml "$RUNNER_TEMP/evidence/zk-Cargo.toml"
           cargo tree --locked --manifest-path protocol/verification-runtime/Cargo.toml > "$RUNNER_TEMP/evidence/tree.txt"
           sha256sum "$RUNNER_TEMP/evidence/Cargo.lock"
       - name: Install strict auditor
@@ -101,4 +180,43 @@ jobs:
         with:
           name: upstream-candidate-evidence
           path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+
+  auditor-toolchain:
+    name: Repair auditor's withdrawn dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Prepare locked auditor with exact non-yanked replacements
+        run: |
+          cargo info cargo-audit@0.23.0
+          python3 - <<'PY'
+          import os, pathlib, shutil
+          home = pathlib.Path(os.environ.get("CARGO_HOME", pathlib.Path.home()/".cargo"))
+          matches = list((home/"registry/src").glob("*/cargo-audit-0.23.0"))
+          assert len(matches) == 1, matches
+          shutil.copytree(matches[0], pathlib.Path(os.environ["RUNNER_TEMP"])/"auditor")
+          PY
+          cd "$RUNNER_TEMP/auditor"
+          test -s Cargo.lock
+          cargo update -p serde --precise 1.0.230
+          cargo update -p pin-project-lite --precise 0.2.19
+          python3 - <<'PY'
+          import tomllib
+          packages = tomllib.load(open("Cargo.lock","rb"))["package"]
+          for name, version in [("serde","1.0.230"),("serde_core","1.0.230"),("serde_derive","1.0.230"),("pin-project-lite","0.2.19")]:
+              found = [p for p in packages if p["name"] == name]
+              assert found and all(p["version"] == version for p in found), found
+          PY
+          sha256sum Cargo.lock
+          cargo install --path . --locked
+          cargo audit --file Cargo.lock --deny warnings
+      - uses: actions/upload-artifact@v6
+        if: ${{ always() }}
+        with:
+          name: auditor-lock-evidence
+          path: ${{ runner.temp }}/auditor/Cargo.lock
           if-no-files-found: error
