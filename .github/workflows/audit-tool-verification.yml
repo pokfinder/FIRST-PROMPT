@@ -56,8 +56,8 @@ jobs:
           destination = pathlib.Path("candidate-vendor/faster-hex")
           shutil.copytree(matches[0], destination)
           manifest = destination/"Cargo.toml"
-          patched, count = re.subn(r'(\[dependencies\.heapless\]\s*\nversion\s*=\s*)"0\.8(?:\.0)?"', r'\g<1>"=0.9.4"', manifest.read_text())
-          assert count == 1, count
+          patched, count = re.subn(r'(\[dependencies\.heapless\]\s*\nversion\s*=\s*)"[^"\n]+"', r'\g<1>"=0.9.4"', manifest.read_text())
+          assert count == 1, manifest.read_text()
           manifest.write_text(patched)
           with open("Cargo.toml", "a") as file:
               file.write('\n[patch.crates-io]\nfaster-hex = { path = "candidate-vendor/faster-hex" }\n')
