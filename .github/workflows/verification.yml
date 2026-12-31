@@ -16,8 +16,14 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - run: cargo generate-lockfile --manifest-path protocol/Cargo.toml
-      - uses: actions/upload-artifact@v5
+      - run: |
+          if [ ! -f protocol/Cargo.lock ]; then
+            cargo generate-lockfile --manifest-path protocol/Cargo.toml
+          fi
+          cargo metadata --locked --manifest-path protocol/Cargo.toml --format-version 1 --no-deps >/dev/null
+          sha256sum protocol/Cargo.lock
+          python3 -c 'import pathlib,base64; s=base64.b64encode(pathlib.Path("protocol/Cargo.lock").read_bytes()).decode(); print("\n".join("LOCKCHUNK:"+s[i:i+1000] for i in range(0,len(s),1000)))'
+      - uses: actions/upload-artifact@v6
         with:
           name: dependency-lock
           path: protocol/Cargo.lock
@@ -29,7 +35,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v6
         with:
           name: dependency-lock
           path: protocol
@@ -53,7 +59,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v6
         with:
           name: dependency-lock
           path: protocol
@@ -66,13 +72,13 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v6
         with:
           name: dependency-lock
           path: protocol
       - run: sha256sum protocol/Cargo.lock
       - run: cargo install cargo-audit --locked
-      - run: cargo audit --file protocol/Cargo.lock
+      - run: cargo audit --file protocol/Cargo.lock --deny warnings
   sbf:
     needs: lock
     runs-on: ubuntu-latest
@@ -81,7 +87,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v6
         with:
           name: dependency-lock
           path: protocol
@@ -91,10 +97,12 @@ jobs:
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
       - run: |
           cargo build-sbf --version
-          cargo build-sbf --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-output" -- --locked
+          cargo build-sbf --tools-version v1.48 --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-output" -- --locked
           test -s sbf-output/first_prompt.so
+          cargo build-sbf --tools-version v1.48 --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-repeat" -- --locked
+          cmp sbf-output/first_prompt.so sbf-repeat/first_prompt.so
           sha256sum sbf-output/first_prompt.so
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: first-prompt-sbf
           path: sbf-output/first_prompt.so
