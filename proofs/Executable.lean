@@ -19,14 +19,13 @@ theorem bounded (now : Int) (n : Nat) (d : Bool) (h : n ≤ cap) :
         omega
 theorem failure_unchanged (now : Int) (n : Nat) (d : Bool)
     (h : (transition now n d).1 ≠ 0) : (transition now n d).2 = n := by
-  unfold transition at *
-  split at *
-  · rfl
-  · split at *
-    · rfl
-    · split at *
-      · rfl
-      · simp at h
+  by_cases t : now < opening
+  · simp [transition, t]
+  · by_cases dup : d = true
+    · simp [transition, t, dup]
+    · by_cases full : n ≥ cap
+      · simp [transition, t, dup, full]
+      · simp [transition, t, dup, full] at h
 def main : IO Unit := do
   for now in [opening-1, opening, opening+1] do
     for n in [0,1,2026,2027] do
