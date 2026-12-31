@@ -1,0 +1,37 @@
+use first_prompt::process;
+use solana_program_test::{processor, ProgramTest, ProgramTestContext};
+use solana_sdk::{account::Account, clock::Clock, instruction::{AccountMeta,Instruction}, pubkey::Pubkey, signature::{Keypair,Signer}, system_program, transaction::Transaction};
+const OPEN:i64=1798779600;
+fn claim(id:Pubkey,payer:Pubkey,wallet:Pubkey)->Instruction{
+ let state=Pubkey::find_program_address(&[b"distribution"],&id).0;
+ let receipt=Pubkey::find_program_address(&[b"receipt",wallet.as_ref()],&id).0;
+ Instruction{program_id:id,accounts:vec![AccountMeta::new(payer,true),AccountMeta::new(state,false),AccountMeta::new_readonly(wallet,true),AccountMeta::new(receipt,false),AccountMeta::new_readonly(system_program::id(),false)],data:vec![1]}
+}
+async fn submit(c:&mut ProgramTestContext,id:Pubkey,w:&Keypair)->bool{
+ let ix=claim(id,c.payer.pubkey(),w.pubkey());
+ let hash=c.banks_client.get_latest_blockhash().await.unwrap();
+ let tx=Transaction::new_signed_with_payer(&[ix],Some(&c.payer.pubkey()),&[&c.payer,w],hash);
+ c.banks_client.process_transaction(tx).await.is_ok()
+}
+#[tokio::test]
+async fn final_pass_and_prefunding(){
+ let id=Pubkey::new_unique();let a=Keypair::new();let b=Keypair::new();
+ let state=Pubkey::find_program_address(&[b"distribution"],&id).0;
+ let receipt=Pubkey::find_program_address(&[b"receipt",a.pubkey().as_ref()],&id).0;
+ let mut t=ProgramTest::new("first_prompt",id,processor!(process));
+ t.add_account(state,Account{lamports:10_000_000,data:2026u16.to_le_bytes().to_vec(),owner:id,executable:false,rent_epoch:0});
+ for w in [&a,&b]{t.add_account(w.pubkey(),Account{lamports:10_000_000,data:vec![],owner:system_program::id(),executable:false,rent_epoch:0});}
+ t.add_account(receipt,Account{lamports:10_000_000,data:vec![],owner:system_program::id(),executable:false,rent_epoch:0});
+ let mut c=t.start_with_context().await;
+ let mut clock:Clock=c.banks_client.get_sysvar().await.unwrap();clock.unix_timestamp=OPEN-1;c.set_sysvar(&clock);
+ assert!(!submit(&mut c,id,&a).await);
+ clock.unix_timestamp=OPEN;c.set_sysvar(&clock);
+ // Distinct blockhash avoids replay of the earlier failed transaction.
+ c.warp_to_slot(100).unwrap();clock.slot=100;c.set_sysvar(&clock);
+ assert!(submit(&mut c,id,&a).await);
+ assert!(!submit(&mut c,id,&b).await);
+ let s=c.banks_client.get_account(state).await.unwrap().unwrap();
+ assert_eq!(s.data,2027u16.to_le_bytes());
+ let r=c.banks_client.get_account(receipt).await.unwrap().unwrap();
+ assert_eq!(r.owner,id);assert_eq!(&r.data[..32],a.pubkey().as_ref());assert_eq!(&r.data[32..],&2027u16.to_le_bytes());
+}
