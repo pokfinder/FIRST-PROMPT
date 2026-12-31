@@ -19,6 +19,8 @@ jobs:
       - run: |
           if [ ! -f protocol/Cargo.lock ]; then
             cargo generate-lockfile --manifest-path protocol/Cargo.toml
+            cargo update --manifest-path protocol/Cargo.toml -p serde --precise 1.0.228
+            cargo update --manifest-path protocol/Cargo.toml -p pin-project-lite --precise 0.2.16
           fi
           cargo metadata --locked --manifest-path protocol/Cargo.toml --format-version 1 --no-deps >/dev/null
           sha256sum protocol/Cargo.lock
@@ -80,7 +82,21 @@ jobs:
         with:
           name: dependency-lock
           path: protocol
-      - run: sha256sum protocol/Cargo.lock
+      - run: |
+          sha256sum protocol/Cargo.lock
+          cargo tree --locked --manifest-path protocol/Cargo.toml -e normal,build > /tmp/production-tree.txt
+          cargo tree --locked --manifest-path protocol/Cargo.toml -e normal,build,dev > /tmp/full-tree.txt
+          for crate in curve25519-dalek@3.2.0 ed25519-dalek@1.0.1 rustls@0.21.12 rustls-webpki@0.101.7 webpki-roots@0.24.0 webpki-roots@0.25.4; do
+            echo "=== $crate production ==="
+            cargo tree --locked --manifest-path protocol/Cargo.toml -e normal,build -i "$crate" || true
+            echo "=== $crate full ==="
+            cargo tree --locked --manifest-path protocol/Cargo.toml -e normal,build,dev -i "$crate" || true
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: dependency-scope
+          path: /tmp/*-tree.txt
+          if-no-files-found: error
       - run: cargo install cargo-audit --locked
       - run: cargo audit --file protocol/Cargo.lock --deny warnings
   sbf:
