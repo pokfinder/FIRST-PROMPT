@@ -1,6 +1,7 @@
 use first_prompt::process;
 use solana_program_test::{processor, ProgramTest, ProgramTestContext};
-use solana_sdk::{account::Account, clock::Clock, instruction::{AccountMeta,Instruction}, pubkey::Pubkey, signature::{Keypair,Signer}, system_program, transaction::Transaction};
+use solana_sdk::{account::Account, clock::Clock, instruction::{AccountMeta,Instruction}, pubkey::Pubkey, signature::{Keypair,Signer}, transaction::Transaction};
+use solana_system_interface::program as system_program;
 const OPEN:i64=1798779600;
 fn claim(id:Pubkey,payer:Pubkey,wallet:Pubkey)->Instruction{
  let state=Pubkey::find_program_address(&[b"distribution"],&id).0;
