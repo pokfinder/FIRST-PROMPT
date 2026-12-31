@@ -12,7 +12,9 @@ solana-program-error = "2.2"
 solana-pubkey = { version = "2.4", features = ["curve25519"] }
 solana-clock = { version = "2.2", features = ["sysvar"] }
 solana-rent = { version = "2.2", features = ["sysvar"] }
-solana-sysvar = { version = "2.3", default-features = false }
+solana-sysvar = { version = "2.3", default-features = false, features = ["bincode"] }
+[target.'cfg(not(target_os = "solana"))'.dependencies]
+solana-program = "=2.3.0"
 solana-system-interface = { version = "=1.0.0", features = ["bincode"] }
 
 [dev-dependencies]
