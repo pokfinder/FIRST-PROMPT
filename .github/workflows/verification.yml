@@ -48,7 +48,7 @@ jobs:
             cargo generate-lockfile --manifest-path protocol/Cargo.toml
           fi
           sha256sum protocol/Cargo.lock
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: dependency-lock
           path: protocol/Cargo.lock
@@ -71,7 +71,7 @@ jobs:
           cargo build-sbf --manifest-path protocol/Cargo.toml --sbf-out-dir "$PWD/sbf-output"
           test -s sbf-output/first_prompt.so
           sha256sum sbf-output/first_prompt.so
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: first-prompt-sbf
           path: sbf-output/first_prompt.so
