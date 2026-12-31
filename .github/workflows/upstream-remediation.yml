@@ -1,0 +1,104 @@
+name: Upstream dependency remediation experiment
+# Research only. This does not replace or satisfy the mandatory release gate.
+on:
+  push:
+    branches: ['build004/runtime-modernization']
+    paths: ['.github/workflows/upstream-remediation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upstream-candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Prepare isolated upstream-based candidate
+        run: |
+          set -euo pipefail
+          cargo fetch --locked --manifest-path protocol/verification-runtime/Cargo.toml
+          mkdir -p "$RUNNER_TEMP/upstream" "$RUNNER_TEMP/evidence"
+          python3 - <<'PY'
+          import os, pathlib, shutil, tomllib
+          home = pathlib.Path(os.environ.get("CARGO_HOME", pathlib.Path.home()/".cargo"))
+          matches = list((home/"registry/src").glob("*/solana-genesis-config-5.0.2"))
+          assert len(matches) == 1, matches
+          dest = pathlib.Path(os.environ["RUNNER_TEMP"])/"upstream"/"solana-genesis-config"
+          shutil.copytree(matches[0], dest)
+          manifest = dest/"Cargo.toml"
+          text = manifest.read_text()
+          original = tomllib.loads(text)
+          assert original["package"]["version"] == "5.0.2"
+          import re
+          text, n = re.subn(r'(\[dependencies\.memmap2\]\s*\nversion\s*=\s*)"0\.5\.10"', r'\g<1>"=0.9.12"', text)
+          assert n == 1, "unexpected upstream manifest; do not patch blindly"
+          manifest.write_text(text)
+          assert tomllib.loads(text)["dependencies"]["memmap2"]["version"] == "=0.9.12"
+          target = pathlib.Path("protocol/verification-runtime/Cargo.toml")
+          assert "[patch.crates-io]" not in target.read_text()
+          with target.open("a") as f:
+              f.write('\n[patch.crates-io]\n')
+              f.write('solana-zk-sdk = { git = "https://github.com/solana-program/zk-elgamal-proof", rev = "be683a465b6cd97b4984a2eb5e08b717a09b3678" }\n')
+              f.write(f'solana-genesis-config = {{ path = "{dest}" }}\n')
+          PY
+          cargo update --manifest-path protocol/verification-runtime/Cargo.toml -p solana-zk-sdk -p solana-genesis-config
+          cargo metadata --locked --manifest-path protocol/verification-runtime/Cargo.toml --format-version 1 > "$RUNNER_TEMP/evidence/metadata.json"
+          python3 - <<'PY'
+          import json, os, pathlib
+          p = pathlib.Path(os.environ["RUNNER_TEMP"])/"evidence"
+          packages = json.loads((p/"metadata.json").read_text())["packages"]
+          zk = [x for x in packages if x["name"] == "solana-zk-sdk"]
+          genesis = [x for x in packages if x["name"] == "solana-genesis-config"]
+          assert len(zk) == 1 and "be683a465b6cd97b4984a2eb5e08b717a09b3678" in (zk[0]["source"] or ""), zk
+          assert len(genesis) == 1 and genesis[0]["source"] is None, genesis
+          assert any(x["name"] == "memmap2" and x["version"] == "0.9.12" for x in packages)
+          for x in packages:
+              if x["name"] in {"bincode","chrono","humantime","libsecp256k1","paste","memmap2"}:
+                  print(x["name"], x["version"], x["source"])
+          PY
+          cp protocol/verification-runtime/Cargo.lock "$RUNNER_TEMP/evidence/Cargo.lock"
+          cp protocol/verification-runtime/Cargo.toml "$RUNNER_TEMP/evidence/Cargo.toml"
+          cp "$RUNNER_TEMP/upstream/solana-genesis-config/Cargo.toml" "$RUNNER_TEMP/evidence/genesis-Cargo.toml"
+          cargo tree --locked --manifest-path protocol/verification-runtime/Cargo.toml > "$RUNNER_TEMP/evidence/tree.txt"
+          sha256sum "$RUNNER_TEMP/evidence/Cargo.lock"
+      - name: Install strict auditor
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: Audit candidate without exceptions
+        id: audit
+        run: |
+          set -o pipefail
+          cargo audit --file protocol/verification-runtime/Cargo.lock --deny warnings 2>&1 | tee "$RUNNER_TEMP/evidence/audit.txt"
+      - name: Compile candidate even if strict audit reports findings
+        if: ${{ !cancelled() && steps.audit.outcome != 'skipped' }}
+        id: compile
+        run: |
+          cargo clippy --locked --manifest-path protocol/verification-runtime/Cargo.toml --tests -- -D warnings
+      - name: Build unchanged contract and generate Lean vectors
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        id: build
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSfL https://release.anza.xyz/v2.3.13/install -o /tmp/agave-install.sh
+          sh /tmp/agave-install.sh
+          export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+          cargo build-sbf --tools-version v1.52 --manifest-path protocol/cleanroom/Cargo.toml --sbf-out-dir "$PWD/sbf-output" -- --locked
+          test -s sbf-output/first_prompt.so
+          sha256sum sbf-output/first_prompt.so
+          curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          export PATH="$HOME/.elan/bin:$PATH"
+          cd proofs
+          lean Cap.lean
+          lean Executable.lean
+          lean --run Executable.lean > "$RUNNER_TEMP/lean-vectors.csv"
+          test "$(wc -l < "$RUNNER_TEMP/lean-vectors.csv")" -eq 24
+      - name: Run all ten real SBF tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          BPF_OUT_DIR="$PWD/sbf-output" FIRST_PROMPT_VECTORS="$RUNNER_TEMP/lean-vectors.csv" cargo test --locked --manifest-path protocol/verification-runtime/Cargo.toml --test runtime -- --test-threads=1
+      - uses: actions/upload-artifact@v6
+        if: ${{ always() }}
+        with:
+          name: upstream-candidate-evidence
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
