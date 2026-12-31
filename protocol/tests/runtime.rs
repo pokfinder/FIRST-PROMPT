@@ -35,3 +35,28 @@ async fn final_pass_and_prefunding(){
  let r=c.banks_client.get_account(receipt).await.unwrap().unwrap();
  assert_eq!(r.owner,id);assert_eq!(&r.data[..32],a.pubkey().as_ref());assert_eq!(&r.data[32..],&2027u16.to_le_bytes());
 }
+
+#[tokio::test]
+async fn duplicate_and_atomic_rollback(){
+ let id=Pubkey::new_unique();let a=Keypair::new();let b=Keypair::new();
+ let state=Pubkey::find_program_address(&[b"distribution"],&id).0;
+ let receipt=Pubkey::find_program_address(&[b"receipt",b.pubkey().as_ref()],&id).0;
+ let mut t=ProgramTest::new("first_prompt",id,processor!(process));
+ t.add_account(state,Account{lamports:10_000_000,data:0u16.to_le_bytes().to_vec(),owner:id,executable:false,rent_epoch:0});
+ for w in [&a,&b]{t.add_account(w.pubkey(),Account{lamports:10_000_000,data:vec![],owner:system_program::id(),executable:false,rent_epoch:0});}
+ let mut c=t.start_with_context().await;
+ let mut clock:Clock=c.banks_client.get_sysvar().await.unwrap();clock.unix_timestamp=OPEN;c.set_sysvar(&clock);
+ assert!(submit(&mut c,id,&a).await);
+ c.warp_to_slot(100).unwrap();clock.slot=100;c.set_sysvar(&clock);
+ assert!(!submit(&mut c,id,&a).await);
+ assert_eq!(c.banks_client.get_account(state).await.unwrap().unwrap().data,1u16.to_le_bytes());
+ let ix=claim(id,c.payer.pubkey(),b.pubkey());
+ let bad=Instruction{program_id:id,accounts:ix.accounts.clone(),data:vec![255]};
+ let hash=c.banks_client.get_latest_blockhash().await.unwrap();
+ let tx=Transaction::new_signed_with_payer(&[ix,bad],Some(&c.payer.pubkey()),&[&c.payer,&b],hash);
+ assert!(c.banks_client.process_transaction(tx).await.is_err());
+ assert_eq!(c.banks_client.get_account(state).await.unwrap().unwrap().data,1u16.to_le_bytes());
+ assert!(c.banks_client.get_account(receipt).await.unwrap().is_none());
+ assert!(submit(&mut c,id,&b).await);
+ assert_eq!(c.banks_client.get_account(state).await.unwrap().unwrap().data,2u16.to_le_bytes());
+}
