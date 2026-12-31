@@ -140,7 +140,7 @@ jobs:
         run: |
           set -o pipefail
           precompile_manifest=protocol/verification-runtime/candidate-vendor/agave-precompiles/Cargo.toml
-          printf '\n[dev-dependencies.agave-logger]\nversion = "=4.5.2"\n' >> "$precompile_manifest"
+          printf '\n[dev-dependencies.agave-logger]\nversion = "=4.5.2"\nfeatures = ["agave-unstable-api"]\n' >> "$precompile_manifest"
           cargo test --manifest-path "$precompile_manifest" --features agave-unstable-api --lib secp256k1 2>&1 | tee "$RUNNER_TEMP/evidence/precompile-tests.txt"
           grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$RUNNER_TEMP/evidence/precompile-tests.txt"
       - name: Build unchanged contract and generate Lean vectors
