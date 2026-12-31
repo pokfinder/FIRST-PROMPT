@@ -1,0 +1,68 @@
+name: Clean-room candidate (not release approval)
+on:
+  push:
+    branches: ['build004/cleanroom']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    name: Candidate locked compile, lint and dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: |
+          rustc --version
+          cargo --version
+          cargo fmt --manifest-path protocol/cleanroom/Cargo.toml --check
+          cargo check --locked --manifest-path protocol/cleanroom/Cargo.toml
+          cargo clippy --locked --manifest-path protocol/cleanroom/Cargo.toml -- -D warnings
+          cargo tree --locked --manifest-path protocol/cleanroom/Cargo.toml --target all
+          sha256sum protocol/cleanroom/Cargo.lock
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit --file protocol/cleanroom/Cargo.lock --deny warnings
+  parity:
+    name: Candidate SBF reproducibility and legacy behavior parity
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: |
+          curl --proto '=https' --tlsv1.2 -sSfL https://release.anza.xyz/v2.3.13/install -o /tmp/agave-install.sh
+          sh /tmp/agave-install.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - run: |
+          cargo build-sbf --version
+          sha256sum protocol/cleanroom/Cargo.lock
+          cargo build-sbf --tools-version v1.52 --manifest-path protocol/cleanroom/Cargo.toml --sbf-out-dir "$PWD/sbf-output" -- --locked
+          test -s sbf-output/first_prompt.so
+          cargo clean --manifest-path protocol/cleanroom/Cargo.toml
+          cargo build-sbf --tools-version v1.52 --manifest-path protocol/cleanroom/Cargo.toml --sbf-out-dir "$PWD/sbf-repeat" -- --locked
+          cmp sbf-output/first_prompt.so sbf-repeat/first_prompt.so
+          sha256sum sbf-output/first_prompt.so
+          git diff --exit-code -- protocol/cleanroom/Cargo.lock
+      - run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - working-directory: proofs
+        run: |
+          lean Cap.lean
+          lean Executable.lean
+          lean --run Executable.lean > "$RUNNER_TEMP/lean-vectors.csv"
+          test "$(wc -l < "$RUNNER_TEMP/lean-vectors.csv")" -eq 24
+      - run: python3 tests/model_test.py
+      - name: Run the exact known legacy test harness against the candidate binary
+        run: |
+          echo '3f7ed0643af36d5c7ce8fc23e5c9fcea6a64a87e430366c2cc4f9d0b9111358e  protocol/Cargo.lock' | sha256sum -c -
+          FIRST_PROMPT_SBF=1 BPF_OUT_DIR="$PWD/sbf-output" FIRST_PROMPT_VECTORS="$RUNNER_TEMP/lean-vectors.csv" cargo test --locked --manifest-path protocol/Cargo.toml --test runtime -- --test-threads=1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: candidate-sbf
+          path: sbf-output/first_prompt.so
+          if-no-files-found: error

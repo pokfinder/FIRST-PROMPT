@@ -1,5 +1,9 @@
 name: Verification gates
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches-ignore: ['build004/cleanroom']
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
