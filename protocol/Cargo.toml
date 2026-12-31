@@ -6,6 +6,7 @@ edition = "2021"
 crate-type = ["cdylib", "lib"]
 [dependencies]
 solana-program = "=2.3.0"
+solana-system-interface = { version = "=1.0.0", features = ["bincode"] }
 
 [dev-dependencies]
 solana-program-test = "=2.3.13"
